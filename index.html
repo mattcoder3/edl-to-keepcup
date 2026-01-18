@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>EDL → KEEP / CUT</title>
+    <style>
+      body {
+        font-family: monospace;
+        background: #111;
+        color: #eee;
+        padding: 20px;
+      }
+      textarea {
+        width: 100%;
+        min-height: 240px;
+        background: #1e1e1e;
+        color: #fff;
+        border: 1px solid #444;
+        padding: 10px;
+        margin-bottom: 12px;
+        resize: vertical;
+      }
+      button {
+        padding: 10px 16px;
+        font-size: 14px;
+        margin-right: 10px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>EDL → KEEP / CUT</h2>
+
+    <p>EDL (CMX 3600 desde Premiere):</p>
+    <textarea id="edlInput"></textarea>
+
+    <button onclick="convert()">Convertir</button>
+    <button onclick="downloadTxt()">Descargar TXT</button>
+
+    <p>Resultado KEEP / CUT:</p>
+    <textarea id="output" readonly></textarea>
+
+    <script>
+      const FPS = 29.97;
+
+      // tolerancia para unir segmentos (en ms)
+      const MERGE_TOLERANCE_MS = 50;
+
+      function timecodeToMs(tc) {
+        const [hh, mm, ss, ff] = tc.split(":").map(Number);
+        return (
+          (hh * 3600 + mm * 60 + ss) * 1000 + Math.round((ff / FPS) * 1000)
+        );
+      }
+
+      function msToTime(ms) {
+        const total = ms / 1000;
+        const hh = Math.floor(total / 3600);
+        const mm = Math.floor((total % 3600) / 60);
+        const ss = Math.floor(total % 60);
+        const mmm = Math.round((total - Math.floor(total)) * 1000);
+
+        return (
+          String(hh).padStart(2, "0") +
+          ":" +
+          String(mm).padStart(2, "0") +
+          ":" +
+          String(ss).padStart(2, "0") +
+          "." +
+          String(mmm).padStart(3, "0")
+        );
+      }
+
+      function convert() {
+        const lines = document.getElementById("edlInput").value.split(/\r?\n/);
+        let segments = [];
+
+        const regex =
+          /^\s*\d+\s+\S+\s+AA\/V\s+C\s+(\d\d:\d\d:\d\d:\d\d)\s+(\d\d:\d\d:\d\d:\d\d)/;
+
+        for (const line of lines) {
+          const m = line.match(regex);
+          if (m) {
+            segments.push({
+              start: timecodeToMs(m[1]),
+              end: timecodeToMs(m[2]),
+            });
+          }
+        }
+
+        if (segments.length === 0) {
+          document.getElementById("output").value =
+            "No se encontraron segmentos válidos.\n¿Es un EDL de Premiere?";
+          return;
+        }
+
+        // ordenar por tiempo
+        segments.sort((a, b) => a.start - b.start);
+
+        // 🔗 MERGE de KEEP consecutivos
+        const merged = [];
+        for (const seg of segments) {
+          const last = merged[merged.length - 1];
+
+          if (last && seg.start <= last.end + MERGE_TOLERANCE_MS) {
+            last.end = Math.max(last.end, seg.end);
+          } else {
+            merged.push({ ...seg });
+          }
+        }
+
+        // construir KEEP / CUT
+        let result = [];
+        let cursor = 0;
+
+        for (const seg of merged) {
+          if (seg.start > cursor) {
+            result.push(`CUT  ${msToTime(cursor)} - ${msToTime(seg.start)}`);
+          }
+          result.push(`KEEP ${msToTime(seg.start)} - ${msToTime(seg.end)}`);
+          cursor = seg.end;
+        }
+
+        document.getElementById("output").value = result.join("\n");
+      }
+
+      function downloadTxt() {
+        const content = document.getElementById("output").value;
+        if (!content.trim()) {
+          alert("No hay contenido para descargar.");
+          return;
+        }
+
+        const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "keep-cut.txt";
+        document.body.appendChild(a);
+        a.click();
+
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+    </script>
+  </body>
+</html>
